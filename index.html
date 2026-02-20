@@ -1,0 +1,641 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+  <title>Ping Pong 2.5D</title>
+  <style>
+    :root{
+      --bg1:#050814;
+      --bg2:#081427;
+      --glass:rgba(12,18,35,.55);
+      --glass2:rgba(255,255,255,.08);
+      --brd:rgba(255,255,255,.14);
+      --txt:rgba(255,255,255,.92);
+      --sub:rgba(255,255,255,.70);
+      --p1:#ff4f6d;
+      --p2:#69a7ff;
+      --table1:#0b7a5a;
+      --table2:#095943;
+      --line:rgba(245,250,255,.9);
+    }
+    html,body{height:100%;margin:0;overflow:hidden;background:radial-gradient(1200px 700px at 50% 0%, #0e2a4c 0%, var(--bg2) 40%, var(--bg1) 100%);
+      font-family:system-ui,-apple-system,Segoe UI,Roboto,Arial;}
+    canvas{display:block;width:100vw;height:100vh;touch-action:none;}
+
+    /* SCORE HUD (без текста по центру) */
+    .hud{
+      position:fixed;top:14px;left:50%;transform:translateX(-50%);
+      display:flex;align-items:center;gap:10px;
+      padding:10px 12px;border-radius:18px;
+      background:var(--glass);border:1px solid var(--brd);
+      backdrop-filter: blur(10px);
+      box-shadow:0 12px 40px rgba(0,0,0,.35);
+      color:var(--txt);
+      user-select:none;
+      z-index:10;
+    }
+    .side{display:flex;align-items:center;gap:10px}
+    .tag{width:10px;height:10px;border-radius:999px;box-shadow:0 0 0 2px rgba(255,255,255,.12) inset}
+    .name{font-size:12px;color:var(--sub);font-weight:700;letter-spacing:.2px}
+    .score{font-variant-numeric:tabular-nums;font-size:34px;font-weight:900;line-height:1}
+    .colon{font-size:28px;font-weight:900;opacity:.85; padding:0 2px}
+
+    .btnbar{
+      position:fixed;bottom:16px;left:50%;transform:translateX(-50%);
+      display:flex;gap:10px;align-items:center;
+      padding:10px;border-radius:18px;
+      background:var(--glass);border:1px solid var(--brd);
+      backdrop-filter: blur(10px);
+      box-shadow:0 12px 40px rgba(0,0,0,.35);
+      z-index:10;
+    }
+    button{
+      -webkit-tap-highlight-color:transparent;
+      border:1px solid rgba(255,255,255,.14);
+      background:rgba(255,255,255,.08);
+      color:var(--txt);
+      border-radius:14px;
+      padding:12px 14px;
+      font-weight:800;
+      font-size:14px;
+    }
+    button:active{transform:translateY(1px)}
+    .primary{border-color:rgba(90,220,200,.35); background:rgba(90,220,200,.16)}
+    .danger{border-color:rgba(255,79,109,.35); background:rgba(255,79,109,.14)}
+
+    .overlay{
+      position:fixed;inset:0;display:none;align-items:center;justify-content:center;
+      background:rgba(0,0,0,.45);
+      backdrop-filter: blur(10px);
+      z-index:20;
+    }
+    .card{
+      width:min(520px,92vw);
+      background:rgba(12,18,35,.9);
+      border:1px solid rgba(255,255,255,.16);
+      border-radius:20px;
+      padding:18px 16px;
+      box-shadow:0 20px 60px rgba(0,0,0,.55);
+      color:var(--txt);
+      text-align:center;
+    }
+    .card h2{margin:0 0 8px;font-size:22px}
+    .card p{margin:0 0 14px;color:var(--sub);font-size:14px;line-height:1.35}
+    .row{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
+  </style>
+</head>
+<body>
+  <canvas id="c"></canvas>
+
+  <div class="hud" aria-label="scoreboard">
+    <div class="side">
+      <span class="tag" style="background:var(--p1)"></span>
+      <div class="name">Игрок</div>
+      <div class="score" id="sA">0</div>
+    </div>
+    <div class="colon">:</div>
+    <div class="side">
+      <div class="score" id="sB">0</div>
+      <div class="name">Бот</div>
+      <span class="tag" style="background:var(--p2)"></span>
+    </div>
+  </div>
+
+  <div class="btnbar">
+    <button class="primary" id="restart">Заново</button>
+    <button id="mode">Режим: Норм</button>
+    <button class="danger" id="pause">Пауза</button>
+  </div>
+
+  <div class="overlay" id="overlay">
+    <div class="card">
+      <h2 id="title">Игра окончена</h2>
+      <p id="subtitle">—</p>
+      <div class="row">
+        <button class="primary" id="again">Играть ещё</button>
+        <button id="close">Закрыть</button>
+      </div>
+    </div>
+  </div>
+
+<script>
+(() => {
+  const canvas = document.getElementById('c');
+  const ctx = canvas.getContext('2d', { alpha:false });
+
+  const sAEl = document.getElementById('sA');
+  const sBEl = document.getElementById('sB');
+  const restartBtn = document.getElementById('restart');
+  const modeBtn = document.getElementById('mode');
+  const pauseBtn = document.getElementById('pause');
+
+  const overlay = document.getElementById('overlay');
+  const titleEl = document.getElementById('title');
+  const subtitleEl = document.getElementById('subtitle');
+  const againBtn = document.getElementById('again');
+  const closeBtn = document.getElementById('close');
+
+  const css = getComputedStyle(document.documentElement);
+  const P1 = css.getPropertyValue('--p1').trim();
+  const P2 = css.getPropertyValue('--p2').trim();
+  const LINE = css.getPropertyValue('--line').trim();
+
+  let W=1, H=1, DPR=1;
+  function resize(){
+    DPR = Math.max(1, Math.min(2, window.devicePixelRatio || 1));
+    W = Math.floor(window.innerWidth * DPR);
+    H = Math.floor(window.innerHeight * DPR);
+    canvas.width = W;
+    canvas.height = H;
+  }
+  window.addEventListener('resize', resize, {passive:true});
+  resize();
+
+  const lerp = (a,b,t)=>a+(b-a)*t;
+  const clamp = (v,a,b)=>Math.max(a,Math.min(b,v));
+  const rnd = (a,b)=>a+Math.random()*(b-a);
+
+  // Perspective table mapping: world (x,z) in [-1..1] -> screen
+  const table = {
+    zNear: -1, zFar: 1,
+    yNear: 0.88,
+    yFar:  0.22,
+    halfWNear: 0.92,
+    halfWFar:  0.52,
+    netZ: 0,
+  };
+
+  function proj(x, z){
+    const t = (z - table.zNear) / (table.zFar - table.zNear); // 0..1
+    const halfW = lerp(table.halfWNear, table.halfWFar, t);
+    const yBase = lerp(table.yNear, table.yFar, t);
+    const px = (0.5 + x * halfW * 0.5) * W;
+    const py = (yBase) * H;
+    const span = halfW * 0.5 * W;
+    return {x:px, y:py, span, t};
+  }
+
+  // World bounds: table width depends on z
+  function xLimitAtZ(z){
+    const t = (z - table.zNear) / (table.zFar - table.zNear);
+    const halfW = lerp(table.halfWNear, table.halfWFar, t);
+    return halfW * 0.98; // little margin
+  }
+
+  // Game state (stable 2D on plane)
+  let scoreA=0, scoreB=0;
+  let paused=false;
+  let gameOver=false;
+
+  let mode="norm"; // norm/hard
+
+  const paddle = {
+    a: { x:0, z:-0.92, w:0.34, vx:0 },
+    b: { x:0, z: 0.92, w:0.28, vx:0 }
+  };
+
+  const ball = {
+    x:0, z:0,
+    vx:0.0, vz:-1.0,
+    r:0.055
+  };
+
+  // Input
+  let targetX = 0;
+  let dragging=false, pid=null;
+
+  function pointerToWorldX(clientX){
+    const nx = (clientX / (W/DPR) - 0.5) * 2; // -1..1
+    return clamp(nx, -0.98, 0.98);
+  }
+
+  canvas.addEventListener('pointerdown', (e)=>{
+    dragging=true; pid=e.pointerId;
+    canvas.setPointerCapture(pid);
+    targetX = pointerToWorldX(e.clientX);
+  }, {passive:true});
+  canvas.addEventListener('pointermove', (e)=>{
+    if(!dragging || e.pointerId!==pid) return;
+    targetX = pointerToWorldX(e.clientX);
+  }, {passive:true});
+  canvas.addEventListener('pointerup', (e)=>{
+    if(e.pointerId!==pid) return;
+    dragging=false; pid=null;
+  }, {passive:true});
+  canvas.addEventListener('pointercancel', ()=>{ dragging=false; pid=null; }, {passive:true});
+
+  function updateHUD(){
+    sAEl.textContent = String(scoreA);
+    sBEl.textContent = String(scoreB);
+  }
+
+  function updateModeBtn(){
+    modeBtn.textContent = mode === "hard" ? "Режим: Хард" : "Режим: Норм";
+  }
+
+  function showEnd(winner){
+    gameOver = true;
+    overlay.style.display = "flex";
+    titleEl.textContent = (winner==="A") ? "Ты победил!" : "Бот победил!";
+    subtitleEl.textContent = `Счёт ${scoreA}:${scoreB}`;
+  }
+  function hideEnd(){
+    overlay.style.display = "none";
+  }
+
+  function checkWin(){
+    const a=scoreA, b=scoreB;
+    if((a>=11 || b>=11) && Math.abs(a-b)>=2){
+      showEnd(a>b ? "A" : "B");
+    }
+  }
+
+  function resetBall(servingTo="A"){
+    ball.x = rnd(-0.15, 0.15);
+    ball.z = rnd(-0.05, 0.05);
+
+    const dir = (servingTo==="A") ? -1 : 1;
+    const base = (mode==="hard") ? 1.25 : 1.05;
+    ball.vz = dir * base;
+    ball.vx = rnd(-0.35, 0.35) * (mode==="hard" ? 1.0 : 0.9);
+  }
+
+  function restart(){
+    scoreA=0; scoreB=0;
+    paused=false; gameOver=false;
+    hideEnd();
+    paddle.a.x=0; paddle.b.x=0;
+    targetX=0;
+    updateHUD();
+    updateModeBtn();
+    resetBall("A");
+    pauseBtn.textContent = "Пауза";
+  }
+
+  function addPoint(to){
+    if(to==="A") scoreA++; else scoreB++;
+    updateHUD();
+    checkWin();
+    if(!gameOver) resetBall(to);
+  }
+
+  // Collision (in world space, stable)
+  function tryHit(p, isPlayer){
+    const hitZ = 0.08;
+    const hitX = p.w * 0.55 + ball.r;
+
+    if(Math.abs(ball.z - p.z) > hitZ) return false;
+    if(Math.abs(ball.x - p.x) > hitX) return false;
+
+    // reflect along z
+    ball.vz *= -1;
+
+    // angle by offset + paddle velocity
+    const offset = clamp((ball.x - p.x) / (p.w*0.5), -1, 1);
+    ball.vx += offset * 0.55 + p.vx * 0.65;
+
+    // small speed-up
+    ball.vx *= 1.02;
+    ball.vz *= 1.02;
+
+    // cap
+    const maxS = (mode==="hard") ? 1.85 : 1.55;
+    ball.vx = clamp(ball.vx, -maxS, maxS);
+    ball.vz = clamp(ball.vz, -maxS, maxS);
+
+    // nudge out to avoid double hit
+    ball.z = p.z + (isPlayer ? 1 : -1) * hitZ;
+
+    return true;
+  }
+
+  // Rendering helpers
+  function drawBackground(){
+    const g = ctx.createLinearGradient(0,0,0,H);
+    g.addColorStop(0, "#040712");
+    g.addColorStop(0.55, "#081427");
+    g.addColorStop(1, "#03060f");
+    ctx.fillStyle = g;
+    ctx.fillRect(0,0,W,H);
+
+    // soft lights
+    ctx.globalAlpha = 0.18;
+    for(let i=0;i<3;i++){
+      const rg = ctx.createRadialGradient(W*(0.25+i*0.25), H*(0.14+i*0.05), 0, W*(0.25+i*0.25), H*(0.14+i*0.05), H*0.75);
+      rg.addColorStop(0, "rgba(120,170,255,0.22)");
+      rg.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.fillStyle = rg;
+      ctx.fillRect(0,0,W,H);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  function drawTable(){
+    const nL = proj(-1,-1), nR = proj(1,-1);
+    const fL = proj(-1, 1), fR = proj(1, 1);
+
+    // shadow
+    ctx.save();
+    ctx.globalAlpha = 0.30;
+    ctx.fillStyle = "#000";
+    ctx.filter = `blur(${14*DPR}px)`;
+    ctx.beginPath();
+    ctx.moveTo(nL.x, nL.y+12*DPR);
+    ctx.lineTo(nR.x, nR.y+12*DPR);
+    ctx.lineTo(fR.x, fR.y+26*DPR);
+    ctx.lineTo(fL.x, fL.y+26*DPR);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+
+    // surface clip
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(nL.x, nL.y);
+    ctx.lineTo(nR.x, nR.y);
+    ctx.lineTo(fR.x, fR.y);
+    ctx.lineTo(fL.x, fL.y);
+    ctx.closePath();
+    ctx.clip();
+
+    const surf = ctx.createLinearGradient(0, fL.y, 0, nL.y);
+    surf.addColorStop(0, getComputedStyle(document.documentElement).getPropertyValue('--table2').trim());
+    surf.addColorStop(0.55, "#0b7a60");
+    surf.addColorStop(1, getComputedStyle(document.documentElement).getPropertyValue('--table1').trim());
+    ctx.fillStyle = surf;
+    ctx.fillRect(0,0,W,H);
+
+    // subtle texture
+    ctx.globalAlpha = 0.10;
+    ctx.fillStyle = "#fff";
+    for(let i=0;i<140;i++){
+      const yy = lerp(fL.y, nL.y, i/140);
+      ctx.fillRect(0, yy, W, 1);
+    }
+    ctx.globalAlpha = 1;
+
+    // border
+    ctx.lineWidth = Math.max(2, 2*DPR);
+    ctx.strokeStyle = LINE;
+    ctx.beginPath();
+    ctx.moveTo(nL.x, nL.y);
+    ctx.lineTo(nR.x, nR.y);
+    ctx.lineTo(fR.x, fR.y);
+    ctx.lineTo(fL.x, fL.y);
+    ctx.closePath();
+    ctx.stroke();
+
+    // center line
+    ctx.strokeStyle = "rgba(255,255,255,.70)";
+    ctx.beginPath();
+    ctx.moveTo(proj(0,-1).x, nL.y);
+    ctx.lineTo(proj(0, 1).x, fL.y);
+    ctx.stroke();
+
+    // net line
+    const netL = proj(-1, table.netZ), netR = proj(1, table.netZ);
+    ctx.strokeStyle = "rgba(255,255,255,.55)";
+    ctx.beginPath();
+    ctx.moveTo(netL.x, netL.y);
+    ctx.lineTo(netR.x, netR.y);
+    ctx.stroke();
+
+    ctx.restore();
+
+    drawNet();
+  }
+
+  function drawNet(){
+    const z = table.netZ;
+    const L = proj(-1,z), R = proj(1,z);
+    const topH = 0.10; // visual height
+    const LT = { x:L.x, y:L.y - topH*H };
+    const RT = { x:R.x, y:R.y - topH*H };
+
+    // ribbon
+    ctx.save();
+    ctx.globalAlpha = 0.95;
+    ctx.strokeStyle = "rgba(245,250,255,.95)";
+    ctx.lineWidth = 5*DPR;
+    ctx.beginPath();
+    ctx.moveTo(LT.x, LT.y);
+    ctx.lineTo(RT.x, RT.y);
+    ctx.stroke();
+
+    // mesh
+    ctx.globalAlpha = 0.55;
+    ctx.strokeStyle = "rgba(230,240,255,.55)";
+    ctx.lineWidth = 1*DPR;
+    const cols = 34, rows = 8;
+    for(let i=0;i<=cols;i++){
+      const t=i/cols;
+      const x = lerp(LT.x, RT.x, t);
+      const yTop = lerp(LT.y, RT.y, t);
+      const x2 = lerp(L.x, R.x, t);
+      const y2 = lerp(L.y, R.y, t);
+      ctx.beginPath(); ctx.moveTo(x,yTop); ctx.lineTo(x2,y2); ctx.stroke();
+    }
+    for(let j=0;j<=rows;j++){
+      const t=j/rows;
+      ctx.beginPath();
+      ctx.moveTo(lerp(LT.x, L.x, t), lerp(LT.y, L.y, t));
+      ctx.lineTo(lerp(RT.x, R.x, t), lerp(RT.y, R.y, t));
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // Draw paddle as racket (blade + handle), purely visual
+  function drawRacket(p, color){
+    const P = proj(p.x, p.z);
+    const scale = lerp(1.35, 0.78, P.t);
+
+    const bladeW = Math.max(70*DPR, (p.w * P.span*2) * 0.78);
+    const bladeH = 22*DPR*scale;
+    const handleW = 18*DPR*scale;
+    const handleH = 36*DPR*scale;
+
+    // shadow
+    ctx.save();
+    ctx.globalAlpha = 0.30;
+    ctx.fillStyle = "#000";
+    ctx.filter = `blur(${10*DPR}px)`;
+    ctx.roundRect(P.x - bladeW*0.48, P.y - bladeH*0.35, bladeW*0.96, bladeH*0.9, 10*DPR);
+    ctx.fill();
+    ctx.restore();
+
+    // blade
+    ctx.save();
+    ctx.fillStyle = color;
+    ctx.strokeStyle = "rgba(255,255,255,.16)";
+    ctx.lineWidth = 2*DPR;
+    ctx.roundRect(P.x - bladeW/2, P.y - bladeH/2, bladeW, bladeH, 16*DPR);
+    ctx.fill(); ctx.stroke();
+
+    // highlight
+    ctx.globalAlpha = 0.25;
+    const gg = ctx.createLinearGradient(P.x-bladeW/2, P.y-bladeH/2, P.x+bladeW/2, P.y+bladeH/2);
+    gg.addColorStop(0,"rgba(255,255,255,.55)");
+    gg.addColorStop(0.35,"rgba(255,255,255,.06)");
+    gg.addColorStop(1,"rgba(255,255,255,0)");
+    ctx.fillStyle = gg;
+    ctx.roundRect(P.x - bladeW/2, P.y - bladeH/2, bladeW, bladeH, 16*DPR);
+    ctx.fill();
+
+    // handle (direction depends on near/far)
+    ctx.globalAlpha = 0.95;
+    ctx.fillStyle = "rgba(120,82,46,.95)";
+    const hx = P.x - handleW/2;
+    const hy = (p.z < 0) ? (P.y + bladeH*0.25) : (P.y - bladeH*0.25 - handleH);
+    ctx.roundRect(hx, hy, handleW, handleH, 10*DPR);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function drawBall(){
+    const P = proj(ball.x, ball.z);
+    const r = (12*DPR) * lerp(1.2, 0.78, P.t);
+
+    // shadow
+    ctx.save();
+    ctx.globalAlpha = 0.33;
+    ctx.fillStyle = "rgba(0,0,0,.75)";
+    ctx.filter = `blur(${14*DPR*lerp(1.0,0.6,P.t)}px)`;
+    ctx.beginPath();
+    ctx.ellipse(P.x, P.y + 5*DPR, r*1.25, r*0.70, 0, 0, Math.PI*2);
+    ctx.fill();
+    ctx.restore();
+
+    // sphere
+    ctx.save();
+    const g = ctx.createRadialGradient(P.x-r*0.35, P.y-r*0.35, r*0.2, P.x, P.y, r*1.25);
+    g.addColorStop(0,"rgba(255,255,255,1)");
+    g.addColorStop(0.6,"rgba(245,248,255,.98)");
+    g.addColorStop(1,"rgba(220,226,235,.95)");
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(P.x,P.y,r,0,Math.PI*2); ctx.fill();
+
+    ctx.globalAlpha = 0.30;
+    ctx.fillStyle = "rgba(255,255,255,.9)";
+    ctx.beginPath(); ctx.arc(P.x-r*0.25, P.y-r*0.30, r*0.28, 0, Math.PI*2); ctx.fill();
+    ctx.restore();
+  }
+
+  function drawVignette(){
+    const g = ctx.createRadialGradient(W*0.5,H*0.45, H*0.1, W*0.5,H*0.45,H*0.9);
+    g.addColorStop(0,"rgba(0,0,0,0)");
+    g.addColorStop(1,"rgba(0,0,0,0.55)");
+    ctx.fillStyle=g;
+    ctx.fillRect(0,0,W,H);
+  }
+
+  // roundRect polyfill
+  if(!CanvasRenderingContext2D.prototype.roundRect){
+    CanvasRenderingContext2D.prototype.roundRect = function(x,y,w,h,r){
+      r = Math.min(r, w/2, h/2);
+      this.beginPath();
+      this.moveTo(x+r, y);
+      this.arcTo(x+w, y, x+w, y+h, r);
+      this.arcTo(x+w, y+h, x, y+h, r);
+      this.arcTo(x, y+h, x, y, r);
+      this.arcTo(x, y, x+w, y, r);
+      this.closePath();
+      return this;
+    };
+  }
+
+  // Main loop
+  let lastT = performance.now();
+
+  function step(dt){
+    // player smoothing & velocity
+    const prevAx = paddle.a.x;
+    paddle.a.x = lerp(paddle.a.x, targetX, 0.28);
+    paddle.a.x = clamp(paddle.a.x, -0.92, 0.92);
+    paddle.a.vx = (paddle.a.x - prevAx) / Math.max(0.0001, dt);
+
+    // bot AI
+    const diff = (mode === "hard") ? 1.0 : 0.72;
+    const prevBx = paddle.b.x;
+
+    let aim = 0;
+    if(ball.vz > 0){
+      aim = ball.x + ball.vx * (0.35 + 0.20*diff);
+    } else {
+      aim = 0;
+    }
+    // small error on normal
+    aim += (1-diff) * Math.sin(performance.now()*0.0012) * 0.10;
+
+    paddle.b.x = lerp(paddle.b.x, clamp(aim, -0.90, 0.90), 0.10 + 0.10*diff);
+    paddle.b.vx = (paddle.b.x - prevBx) / Math.max(0.0001, dt);
+
+    // move ball
+    ball.x += ball.vx * dt;
+    ball.z += ball.vz * dt;
+
+    // walls (z-dependent)
+    const lim = xLimitAtZ(ball.z);
+    if(ball.x < -lim){ ball.x=-lim; ball.vx*=-0.985; }
+    if(ball.x >  lim){ ball.x= lim; ball.vx*=-0.985; }
+
+    // net: simple soft bounce if crosses near net area
+    const netBand = 0.04;
+    if(Math.abs(ball.z - table.netZ) < netBand){
+      // very small random deflection so rallies look alive
+      ball.vx += rnd(-0.01, 0.01);
+    }
+
+    // paddle hits (based on ball direction)
+    if(ball.vz < 0) tryHit(paddle.a, true);
+    if(ball.vz > 0) tryHit(paddle.b, false);
+
+    // scoring: passed behind paddles
+    if(ball.z < -1.06){ addPoint("B"); return; }
+    if(ball.z >  1.06){ addPoint("A"); return; }
+
+    // mild damping
+    ball.vx *= Math.pow(0.998, dt*60);
+    ball.vz *= Math.pow(0.998, dt*60);
+  }
+
+  function render(){
+    drawBackground();
+    drawTable();
+
+    // far first
+    drawRacket(paddle.b, P2);
+    drawBall();
+    drawRacket(paddle.a, P1);
+
+    drawVignette();
+  }
+
+  function loop(t){
+    const dt = clamp((t - lastT)/1000, 0.001, 0.022);
+    lastT = t;
+
+    if(!paused && !gameOver){
+      // 2 substeps = стабильнее на телефоне
+      step(dt/2); step(dt/2);
+    }
+    render();
+    requestAnimationFrame(loop);
+  }
+
+  // Buttons
+  restartBtn.onclick = () => restart();
+  modeBtn.onclick = () => { mode = (mode==="norm") ? "hard" : "norm"; updateModeBtn(); resetBall("A"); };
+  pauseBtn.onclick = () => { paused = !paused; pauseBtn.textContent = paused ? "Продолжить" : "Пауза"; };
+  againBtn.onclick = () => { hideEnd(); restart(); };
+  closeBtn.onclick = () => { hideEnd(); };
+
+  // Start
+  restart();
+  requestAnimationFrame(loop);
+
+})();
+</script>
+</body>
+</html>
